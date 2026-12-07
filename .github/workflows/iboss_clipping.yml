@@ -1,0 +1,45 @@
+name: iBoss News Clipping to Slack & Google Sheets
+
+on:
+  schedule:
+    # 평일(월~금) KST 09:30 (UTC 00:30)
+    - cron: "30 0 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "실제 전송/시트 적재 없이 크롤링 결과만 로그 확인"
+        required: false
+        default: false
+        type: boolean
+      use_latest:
+        description: "날짜 무관 최신 글 테스트"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  crawl-and-send:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run crawler, notify via Slack Webhook, and log to Google Sheets
+        env:
+          IBOSS_LIST_URL: https://digitalmarketingnews.co.kr/clipping/
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          GOOGLE_SHEET_URL: https://docs.google.com/spreadsheets/d/1M_Zgiwyom8royM13xig2GilgvQOfz8g8RwttHva8Ono/edit?gid=0#gid=0
+          GOOGLE_SHEET_TAB: raw
+          GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          FLAGS=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then FLAGS="$FLAGS --dry-run"; fi
+          if [ "${{ inputs.use_latest }}" = "true" ]; then FLAGS="$FLAGS --latest"; fi
+          python -m src.main $FLAGS
