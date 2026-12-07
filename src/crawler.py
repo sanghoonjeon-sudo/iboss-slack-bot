@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import re
 from urllib.parse import urljoin
 import requests
 from bs4 import BeautifulSoup
@@ -143,12 +144,25 @@ def fetch_post_body(post_url: str) -> str:
     for tag in content_el.select("script, style, nav, footer, header, aside"):
         tag.decompose()
 
-    lines = [
+    raw_lines = [
         line.strip()
         for line in content_el.get_text("\n").splitlines()
         if line.strip()
     ]
-    body = "\n".join(lines)
+
+    cleaned_lines: list[str] = []
+    for line in raw_lines:
+        if (
+            line == "온라인마케팅 포털, 아이보스"
+            or line == "[매일 카톡으로 뉴스보기]"
+            or re.match(r"^(https?://)?(www\.)?i-boss\.co\.kr/\S*$", line)
+        ):
+            continue
+        if re.match(r"^\d+\.\s+", line) and cleaned_lines:
+            cleaned_lines.append("")
+        cleaned_lines.append(line)
+
+    body = "\n".join(cleaned_lines)
 
     if len(body) > MAX_BODY_CHARS:
         body = body[:MAX_BODY_CHARS] + "\n\n...(중략, 아래 원문 링크에서 전체 확인)"

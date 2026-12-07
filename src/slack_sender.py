@@ -1,13 +1,54 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 import requests
 
 from src.crawler import ClippingPost
 
+SLACK_SECTION_MAX_CHARS = 2900
+IBOSS_KAKAO_URL = "https://www.i-boss.co.kr/ab-5545-62"
+
+
+def _format_mrkdwn_body(body: str) -> str:
+    formatted_lines: list[str] = []
+    for line in body.splitlines():
+        if re.match(r"^\d+\.\s+", line):
+            formatted_lines.append(f"*{line}*")
+        else:
+            formatted_lines.append(line)
+    return "\n".join(formatted_lines)
+
+
+def _split_into_sections(title: str, formatted_body: str) -> list[dict[str, Any]]:
+    chunks = formatted_body.split("\n\n")
+    sections: list[dict[str, Any]] = []
+    current = f"*{title}*"
+
+    for chunk in chunks:
+        candidate = f"{current}\n\n{chunk}" if current else chunk
+        if len(candidate) <= SLACK_SECTION_MAX_CHARS:
+            current = candidate
+        else:
+            if current:
+                sections.append(
+                    {"type": "section", "text": {"type": "mrkdwn", "text": current}}
+                )
+            current = chunk[:SLACK_SECTION_MAX_CHARS]
+
+    if current:
+        sections.append(
+            {"type": "section", "text": {"type": "mrkdwn", "text": current}}
+        )
+
+    return sections
+
 
 def build_slack_payload(post: ClippingPost) -> dict[str, Any]:
+    formatted_body = _format_mrkdwn_body(post.body)
+    body_sections = _split_into_sections(post.title, formatted_body)
+
     return {
         "text": f"📰 {post.target_date_label} 아이보스 마케팅 뉴스클리핑 - {post.title}",
         "blocks": [
@@ -19,12 +60,16 @@ def build_slack_payload(post: ClippingPost) -> dict[str, Any]:
                 },
             },
             {"type": "divider"},
+            *body_sections,
+            {"type": "divider"},
             {
-                "type": "section",
-                "text": {
-                    "type": "mrkdwn",
-                    "text": f"*{post.title}*\n\n{post.body}",
-                },
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": f"🔗 <{post.url}|아이보스 원문 보기>  ·  💬 <{IBOSS_KAKAO_URL}|매일 카톡으로 뉴스보기>",
+                    }
+                ],
             },
             {
                 "type": "actions",
