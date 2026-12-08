@@ -2,8 +2,8 @@ name: iBoss News Clipping to Slack & Google Sheets
 
 on:
   schedule:
-    # 평일(월~금) KST 09:30 (UTC 00:30)
-    - cron: "30 0 * * 1-5"
+    # 평일(월~금) KST 09:17 (UTC 00:17) — 정시/30분 피크 타임 회피
+    - cron: "17 0 * * 1-5"
   workflow_dispatch:
     inputs:
       dry_run:
