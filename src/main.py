@@ -7,7 +7,7 @@ import sys
 
 from dotenv import load_dotenv
 from src.crawler import crawl_clipping
-from src.sheets_logger import append_raw_log, build_log_row
+from src.sheets_logger import HEADERS, append_raw_log, build_log_row
 from src.slack_sender import build_slack_payload, send_clipping_to_slack
 
 
@@ -65,11 +65,21 @@ def run() -> int:
 
     if args.dry_run:
         payload = build_slack_payload(post)
-        preview_row = build_log_row(crawled=True, sent=False, body=post.body, note="dry-run")
+        etl_body = post.full_body or post.body
+        preview_row = build_log_row(
+            crawled=True,
+            sent=False,
+            body=etl_body,
+            note="dry-run",
+            title=post.title,
+            url=post.url,
+            fetch_method=post.fetch_method,
+        )
+        preview_record = dict(zip(HEADERS, preview_row))
         print("\n--- [DRY-RUN] Slack Block Kit 전달 예정 페이로드 ---")
         print(json.dumps(payload, ensure_ascii=False, indent=2))
-        print("\n--- [DRY-RUN] 구글 시트 'raw' 탭 적재 예정 행 ---")
-        print(json.dumps(preview_row, ensure_ascii=False, indent=2))
+        print("\n--- [DRY-RUN] 구글 시트 'raw' 탭 적재 예정 ETL 행 ---")
+        print(json.dumps(preview_record, ensure_ascii=False, indent=2))
         return 0
 
     sent_ok = False
@@ -82,7 +92,15 @@ def run() -> int:
         send_note = f"전송 에러: {exc}"
         print(f"[ERROR] 슬랙 웹훅 발송 실패: {exc}")
 
-    append_raw_log(crawled=True, sent=sent_ok, body=post.body, note=send_note)
+    append_raw_log(
+        crawled=True,
+        sent=sent_ok,
+        body=post.full_body or post.body,
+        note=send_note,
+        title=post.title,
+        url=post.url,
+        fetch_method=post.fetch_method,
+    )
     return 0 if sent_ok else 1
 
 

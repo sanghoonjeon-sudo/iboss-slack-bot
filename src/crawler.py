@@ -53,6 +53,8 @@ class ClippingPost:
     url: str
     body: str
     target_date_label: str
+    fetch_method: str = "direct"
+    full_body: str = ""
 
 
 def get_kst_date(date_str: str | None = None) -> datetime:
@@ -183,7 +185,10 @@ def _extract_candidates_from_jina(
     return candidates
 
 
-def _clean_body_lines(raw_lines: list[str]) -> str:
+def _clean_body_lines(
+    raw_lines: list[str],
+    max_chars: int | None = MAX_BODY_CHARS,
+) -> str:
     """추출된 본문 라인에서 불필요한 문구를 제거하고 번호 항목 간 개행을 정리합니다."""
     cleaned_lines: list[str] = []
     for line in raw_lines:
@@ -198,12 +203,15 @@ def _clean_body_lines(raw_lines: list[str]) -> str:
         cleaned_lines.append(line)
 
     body = "\n".join(cleaned_lines)
-    if len(body) > MAX_BODY_CHARS:
-        body = body[:MAX_BODY_CHARS] + "\n\n...(중략, 아래 원문 링크에서 전체 확인)"
+    if max_chars is not None and len(body) > max_chars:
+        body = body[:max_chars] + "\n\n...(중략, 아래 원문 링크에서 전체 확인)"
     return body
 
 
-def _extract_body_from_jina(markdown_text: str) -> str:
+def _extract_body_from_jina(
+    markdown_text: str,
+    max_chars: int | None = MAX_BODY_CHARS,
+) -> str:
     """Jina Reader 마크다운 본문에서 기사 내용만 정제하여 추출합니다."""
     marker = "Markdown Content:"
     content = markdown_text.split(marker, 1)[1] if marker in markdown_text else markdown_text
@@ -219,16 +227,17 @@ def _extract_body_from_jina(markdown_text: str) -> str:
             stripped = stripped[2:-2].strip()
         raw_lines.append(stripped)
 
-    return _clean_body_lines(raw_lines)
+    return _clean_body_lines(raw_lines, max_chars=max_chars)
 
 
-def find_clipping_post(
+def _find_clipping_post_with_method(
     list_url: str,
     target_dt: datetime,
     use_latest: bool = False,
-) -> tuple[str | None, str | None]:
+) -> tuple[str | None, str | None, str]:
     session = _create_session()
     candidates: list[tuple[str, str]] = []
+    fetch_method = "direct"
 
     try:
         html = _fetch_direct(session, list_url)
@@ -236,27 +245,40 @@ def find_clipping_post(
         candidates = _extract_candidate_links(soup, list_url)
     except requests.RequestException as exc:
         print(f"[WARN] 목록 직접 요청 실패({exc}), 우회 경로(r.jina.ai)로 재시도합니다.")
+        fetch_method = "r.jina.ai"
         md_text = _fetch_via_jina(session, list_url)
         candidates = _extract_candidates_from_jina(md_text, list_url)
 
     if not candidates:
-        return None, None
+        return None, None, fetch_method
 
     if use_latest:
         for title, url in candidates:
             if "뉴스클리핑" in title or "마케팅" in title:
-                return title, url
-        return candidates[0]
+                return title, url, fetch_method
+        return candidates[0][0], candidates[0][1], fetch_method
 
     patterns = build_date_patterns(target_dt)
     for title, url in candidates:
         if any(pat in title for pat in patterns):
-            return title, url
+            return title, url, fetch_method
 
-    return None, None
+    return None, None, fetch_method
 
 
-def fetch_post_body(post_url: str) -> str:
+def find_clipping_post(
+    list_url: str,
+    target_dt: datetime,
+    use_latest: bool = False,
+) -> tuple[str | None, str | None]:
+    title, url, _ = _find_clipping_post_with_method(
+        list_url, target_dt, use_latest=use_latest
+    )
+    return title, url
+
+
+def _fetch_post_body_with_method(post_url: str) -> tuple[str, str, str]:
+    """(슬랙용 본문, 전체 본문, 수집 방식)을 반환합니다."""
     session = _create_session()
 
     try:
@@ -264,7 +286,9 @@ def fetch_post_body(post_url: str) -> str:
     except requests.RequestException as exc:
         print(f"[WARN] 본문 직접 요청 실패({exc}), 우회 경로(r.jina.ai)로 재시도합니다.")
         md_text = _fetch_via_jina(session, post_url)
-        return _extract_body_from_jina(md_text)
+        full_body = _extract_body_from_jina(md_text, max_chars=None)
+        slack_body = _extract_body_from_jina(md_text, max_chars=MAX_BODY_CHARS)
+        return slack_body, full_body, "r.jina.ai"
 
     soup = BeautifulSoup(html, "html.parser")
 
@@ -286,7 +310,14 @@ def fetch_post_body(post_url: str) -> str:
         if line.strip()
     ]
 
-    return _clean_body_lines(raw_lines)
+    full_body = _clean_body_lines(raw_lines, max_chars=None)
+    slack_body = _clean_body_lines(raw_lines, max_chars=MAX_BODY_CHARS)
+    return slack_body, full_body, "direct"
+
+
+def fetch_post_body(post_url: str) -> str:
+    slack_body, _, _ = _fetch_post_body_with_method(post_url)
+    return slack_body
 
 
 def crawl_clipping(
@@ -297,14 +328,23 @@ def crawl_clipping(
     target_dt = get_kst_date(date_str)
     label = f"{target_dt.month}월 {target_dt.day}일"
 
-    title, post_url = find_clipping_post(list_url, target_dt, use_latest=use_latest)
+    title, post_url, list_method = _find_clipping_post_with_method(
+        list_url, target_dt, use_latest=use_latest
+    )
     if not title or not post_url:
         return None
 
-    body = fetch_post_body(post_url)
+    slack_body, full_body, body_method = _fetch_post_body_with_method(post_url)
+    fetch_method = (
+        "direct"
+        if list_method == "direct" and body_method == "direct"
+        else "r.jina.ai"
+    )
     return ClippingPost(
         title=title,
         url=post_url,
-        body=body,
+        body=slack_body,
         target_date_label=label,
+        fetch_method=fetch_method,
+        full_body=full_body,
     )
