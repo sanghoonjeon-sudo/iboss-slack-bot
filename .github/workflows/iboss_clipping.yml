@@ -1,9 +1,7 @@
 name: iBoss News Clipping to Slack & Google Sheets
 
 on:
-  schedule:
-    # 평일(월~금) KST 09:17 (UTC 00:17) — 정시/30분 피크 타임 회피
-    - cron: "17 0 * * 1-5"
+  # 스케줄 실행은 외부 스케줄러(cron-job.org)에서 workflow_dispatch REST API 호출로 트리거
   workflow_dispatch:
     inputs:
       dry_run:
