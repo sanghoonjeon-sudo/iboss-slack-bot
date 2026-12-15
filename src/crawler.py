@@ -142,11 +142,15 @@ def _fetch_direct(session: requests.Session, url: str) -> str:
 
 
 def _fetch_via_jina(session: requests.Session, url: str) -> str:
-    """직접 연결이 차단/타임아웃될 때 Jina Reader(r.jina.ai)를 통해 마크다운을 조회합니다."""
+    """직접 연결이 차단/타임아웃될 때 Jina Reader(r.jina.ai)를 통해 최신 마크다운을 조회합니다."""
     jina_url = f"{JINA_READER_PREFIX}{url}"
     res = session.get(
         jina_url,
-        headers={"User-Agent": DEFAULT_HEADERS["User-Agent"]},
+        headers={
+            "User-Agent": DEFAULT_HEADERS["User-Agent"],
+            "X-No-Cache": "true",
+            "Cache-Control": "no-cache",
+        },
         timeout=REQUEST_TIMEOUT,
     )
     res.raise_for_status()
