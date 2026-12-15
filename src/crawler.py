@@ -127,6 +127,17 @@ def _create_session() -> requests.Session:
     return session
 
 
+def _should_prefer_jina() -> bool:
+    """해외 IP가 차단되는 GitHub Actions 환경(프록시 미설정 시)에서는 바로 r.jina.ai를 사용합니다."""
+    force_jina = os.environ.get("IBOSS_FORCE_JINA", "").strip().lower()
+    if force_jina in {"1", "true", "yes"}:
+        return True
+    if force_jina in {"0", "false", "no"}:
+        return False
+    has_proxy = bool(os.environ.get("IBOSS_PROXY_URL", "").strip())
+    return os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true" and not has_proxy
+
+
 def _fetch_direct(session: requests.Session, url: str) -> str:
     """대상 URL을 직접(또는 IBOSS_PROXY_URL 경유) 요청하여 응답 본문을 반환합니다."""
     proxy_url = os.environ.get("IBOSS_PROXY_URL", "").strip()
@@ -243,15 +254,27 @@ def _find_clipping_post_with_method(
     candidates: list[tuple[str, str]] = []
     fetch_method = "direct"
 
-    try:
-        html = _fetch_direct(session, list_url)
-        soup = BeautifulSoup(html, "html.parser")
-        candidates = _extract_candidate_links(soup, list_url)
-    except requests.RequestException as exc:
-        print(f"[WARN] 목록 직접 요청 실패({exc}), 우회 경로(r.jina.ai)로 재시도합니다.")
+    if _should_prefer_jina():
         fetch_method = "r.jina.ai"
-        md_text = _fetch_via_jina(session, list_url)
-        candidates = _extract_candidates_from_jina(md_text, list_url)
+        try:
+            md_text = _fetch_via_jina(session, list_url)
+            candidates = _extract_candidates_from_jina(md_text, list_url)
+        except requests.RequestException as exc:
+            print(f"[WARN] 목록 Jina 요청 실패({exc}), 직접 요청으로 재시도합니다.")
+            fetch_method = "direct"
+            html = _fetch_direct(session, list_url)
+            soup = BeautifulSoup(html, "html.parser")
+            candidates = _extract_candidate_links(soup, list_url)
+    else:
+        try:
+            html = _fetch_direct(session, list_url)
+            soup = BeautifulSoup(html, "html.parser")
+            candidates = _extract_candidate_links(soup, list_url)
+        except requests.RequestException as exc:
+            print(f"[WARN] 목록 직접 요청 실패({exc}), 우회 경로(r.jina.ai)로 재시도합니다.")
+            fetch_method = "r.jina.ai"
+            md_text = _fetch_via_jina(session, list_url)
+            candidates = _extract_candidates_from_jina(md_text, list_url)
 
     if not candidates:
         return None, None, fetch_method
@@ -285,14 +308,24 @@ def _fetch_post_body_with_method(post_url: str) -> tuple[str, str, str]:
     """(슬랙용 본문, 전체 본문, 수집 방식)을 반환합니다."""
     session = _create_session()
 
-    try:
-        html = _fetch_direct(session, post_url)
-    except requests.RequestException as exc:
-        print(f"[WARN] 본문 직접 요청 실패({exc}), 우회 경로(r.jina.ai)로 재시도합니다.")
-        md_text = _fetch_via_jina(session, post_url)
-        full_body = _extract_body_from_jina(md_text, max_chars=None)
-        slack_body = _extract_body_from_jina(md_text, max_chars=MAX_BODY_CHARS)
-        return slack_body, full_body, "r.jina.ai"
+    if _should_prefer_jina():
+        try:
+            md_text = _fetch_via_jina(session, post_url)
+            full_body = _extract_body_from_jina(md_text, max_chars=None)
+            slack_body = _extract_body_from_jina(md_text, max_chars=MAX_BODY_CHARS)
+            return slack_body, full_body, "r.jina.ai"
+        except requests.RequestException as exc:
+            print(f"[WARN] 본문 Jina 요청 실패({exc}), 직접 요청으로 재시도합니다.")
+            html = _fetch_direct(session, post_url)
+    else:
+        try:
+            html = _fetch_direct(session, post_url)
+        except requests.RequestException as exc:
+            print(f"[WARN] 본문 직접 요청 실패({exc}), 우회 경로(r.jina.ai)로 재시도합니다.")
+            md_text = _fetch_via_jina(session, post_url)
+            full_body = _extract_body_from_jina(md_text, max_chars=None)
+            slack_body = _extract_body_from_jina(md_text, max_chars=MAX_BODY_CHARS)
+            return slack_body, full_body, "r.jina.ai"
 
     soup = BeautifulSoup(html, "html.parser")
 
