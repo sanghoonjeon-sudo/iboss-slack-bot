@@ -12,14 +12,14 @@
    - 번호 제목 `*굵게*` 강조 및 2,900자 초과 시 섹션 자동 분할
    - 하단 `context` 블록에 하이퍼링크(`아이보스 원문 보기`, `매일 카톡으로 뉴스보기`) 및 `원문 전체 보기` 버튼 구성
    - 프로필 이름/아이콘은 Slack App 설정(`Basic Information → Display Information`)에서 관리
-3. **구글 시트 로깅 (`src/sheets_logger.py`)**
+3. **구글 시트 로깅 및 중복 발송 방지 (`src/sheets_logger.py`)**
    - 회사 계정 GCP/결제 등록 이슈를 피하기 위해 **Google Apps Script 웹 앱 (`GOOGLE_APPS_SCRIPT_URL`)** 연동 방식 채택 (기존 `gspread` 서비스 계정 방식은 fallback으로 유지)
-   - 대상 시트 `raw` 탭에 `일시 | 크롤링 여부 | 전송 여부 | 본문` 기록
+   - 대상 시트 `raw` 탭에 `일시 | 크롤링 여부 | 전송 여부 | 본문 | 제목 | 원문 URL | 수집 방식 | 항목 1~10` 기록
+   - **기발송 중복 차단**: 슬랙 발송 직전 구글 시트 `raw` 탭에서 동일 `원문 URL`(또는 `제목`)의 발송 성공(`전송 여부 = Y`) 이력을 먼저 조회하여, 이미 발송된 게시물이면 중복 발송 및 중복 적재를 자동 스킵(`--force` 옵션으로만 강제 재발송 가능)
 4. **GitHub Actions 자동 실행 (`.github/workflows/iboss_clipping.yml`)**
    - 원격 저장소: `https://github.com/sanghoonjeon-sudo/iboss-slack-bot` (`main` 브랜치)
-   - 실행 주기: 평일(월~금) 오전 9시 17분 KST (`cron: "17 0 * * 1-5"`) + `workflow_dispatch` 수동 실행 지원
+   - 실행 주기: 외부 스케줄러(`cron-job.org`)에서 평일 오전 9시 30분 KST `workflow_dispatch` 트리거 호출 + `concurrency` 직렬화 적용으로 지연된 실행과 수동 실행이 겹쳐도 중복 발송 원천 차단
    - GitHub Secrets 등록 완료: `SLACK_WEBHOOK_URL`, `GOOGLE_APPS_SCRIPT_URL`
-   - 로컬 테스트 및 GitHub Actions 원격 실행(`47734127110`) 모두 정상 동작 검증 완료
 
 ## 로컬 실행 방법
 

@@ -7,7 +7,12 @@ import sys
 
 from dotenv import load_dotenv
 from src.crawler import crawl_clipping
-from src.sheets_logger import HEADERS, append_raw_log, build_log_row
+from src.sheets_logger import (
+    HEADERS,
+    append_raw_log,
+    build_log_row,
+    find_previous_sent_log,
+)
 from src.slack_sender import build_slack_payload, send_clipping_to_slack
 
 
@@ -30,6 +35,11 @@ def parse_args() -> argparse.Namespace:
         type=str,
         default=None,
         help="특정 날짜 지정 테스트 (형식: YYYY-MM-DD)",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="기발송 이력이 있어도 중복 방지 검사를 무시하고 강제 발송",
     )
     return parser.parse_args()
 
@@ -63,7 +73,17 @@ def run() -> int:
     print(f"[FOUND] {post.title}")
     print(f"[URL]   {post.url}")
 
+    already_sent_at = None
+    if not args.force:
+        already_sent_at = find_previous_sent_log(url=post.url, title=post.title)
+
     if args.dry_run:
+        dedup_msg = (
+            f"기발송 이력 있음 ({already_sent_at}) -> 실제 실행 시 SKIP 처리됨"
+            if already_sent_at
+            else "기발송 이력 없음 (신규 발송 대상)"
+        )
+        print(f"[DEDUP] {dedup_msg}")
         payload = build_slack_payload(post)
         etl_body = post.full_body or post.body
         preview_row = build_log_row(
@@ -80,6 +100,13 @@ def run() -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         print("\n--- [DRY-RUN] 구글 시트 'raw' 탭 적재 예정 ETL 행 ---")
         print(json.dumps(preview_record, ensure_ascii=False, indent=2))
+        return 0
+
+    if already_sent_at:
+        print(
+            f"[SKIP] 이미 발송 완료된 게시물입니다 (기발송 일시: {already_sent_at}). "
+            "중복 발송 및 중복 시트 적재를 건너뜁니다."
+        )
         return 0
 
     sent_ok = False

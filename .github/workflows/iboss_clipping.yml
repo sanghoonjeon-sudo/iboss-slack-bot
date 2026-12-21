@@ -14,10 +14,20 @@ on:
         required: false
         default: false
         type: boolean
+      force_send:
+        description: "기발송 이력이 있어도 중복 방지를 무시하고 강제 재발송"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: iboss-news-clipping
+  cancel-in-progress: false
 
 jobs:
   crawl-and-send:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -41,4 +51,5 @@ jobs:
           FLAGS=""
           if [ "${{ inputs.dry_run }}" = "true" ]; then FLAGS="$FLAGS --dry-run"; fi
           if [ "${{ inputs.use_latest }}" = "true" ]; then FLAGS="$FLAGS --latest"; fi
+          if [ "${{ inputs.force_send }}" = "true" ]; then FLAGS="$FLAGS --force"; fi
           python -m src.main $FLAGS
